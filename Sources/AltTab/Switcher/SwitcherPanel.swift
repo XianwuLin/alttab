@@ -38,9 +38,17 @@ final class SwitcherPanel: NSPanel {
         effectView.material = .hudWindow
         effectView.blendingMode = .behindWindow
         effectView.state = .active
-        effectView.wantsLayer = true
-        effectView.layer?.cornerRadius = 18
-        effectView.layer?.masksToBounds = true
+        // The material mask also shapes the window shadow. Stretch only its center.
+        let radius: CGFloat = 18
+        let maskSide = radius * 2 + 1
+        let mask = NSImage(size: NSSize(width: maskSide, height: maskSide), flipped: false) { rect in
+            NSColor.white.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        mask.resizingMode = .stretch
+        effectView.maskImage = mask
         contentView = effectView
 
         grid.onClick = { [weak self] in self?.onClick?($0) }

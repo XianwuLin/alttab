@@ -20,9 +20,9 @@ See [`docs/DECISIONS.md`](docs/DECISIONS.md) for the full rationale and every de
   switching to one moves you there.
 - A quick tap-and-release flips straight to the **previous window** — the panel doesn't
   even appear.
-- Hold **Cmd** and press **Tab** to cycle forward, tap **Shift** (i.e. **Cmd+Shift**) to
-  step back, **Esc** to cancel, release **Cmd** to switch. Click a tile to switch;
-  the ✕ on a tile closes that window.
+- Hold **Cmd** after opening the switcher. Press **Tab** or **→** to move forward,
+  **Shift** or **←** to move back, or **Esc** to cancel. Release **Cmd** to switch.
+  Click a tile to switch or click its ✕ to close the window.
 
 ## What it intentionally does *not* do
 
@@ -51,6 +51,18 @@ Then launch `build/AltTab.app` from Finder, and grant Accessibility when prompte
 > SIGN_IDENTITY="AltTab Dev" ./build.sh         # a self-signed identity you create once
 > ```
 
+### Recover Accessibility after replacing AltTab
+
+If **Cmd+Tab** stops working after you replace `/Applications/AltTab.app`, run:
+
+```sh
+./scripts/reset-accessibility.sh
+```
+
+The script resets AltTab's Accessibility permission, relaunches AltTab, and opens
+Accessibility settings. Turn on AltTab there, or add `/Applications/AltTab.app` with
+the **+** button if it is missing.
+
 ### Release (Developer ID + notarization)
 
 ```sh
@@ -64,8 +76,8 @@ Apps come from `NSWorkspace` + KVO; windows from per-app Accessibility
 (`AXUIElementCreateApplication` → `kAXWindows`), identified by `CGWindowID`. MRU is a
 per-window counter bumped on focus-change AX events, all handled on a background
 run-loop thread so an unresponsive app never freezes the UI. The hotkey is a Carbon
-hot key plus a `CGEventTap` that watches for the Cmd key being released (= commit) and
-Esc (= cancel). The overlay is a single reused non-activating `NSPanel`. Focusing the
+hot key plus a `CGEventTap` that handles modifier changes, arrow keys, and Esc.
+The overlay is a single reused non-activating `NSPanel`. Focusing the
 chosen window uses the private SkyLight "make-key" sequence (so the *exact* window of a
 multi-window app is fronted), with a public-API fallback. Private APIs are confined to
 `Sources/AltTab/PrivateAPIs.swift`.

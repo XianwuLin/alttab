@@ -91,6 +91,7 @@ final class SwitcherController: SwitcherSessionControlling {
             // (e.g. a reconcile from a fullscreen Space dropped every other-Space window).
             Log.session.error("summon bailed: only \(self.windows.count) window(s) in store")
             windows = []
+            WindowStore.shared.reconcileAllApps()
             return
         }
         // Diagnostic: both relaxed-guard cases, which differ only in where the first press lands.
@@ -101,7 +102,7 @@ final class SwitcherController: SwitcherSessionControlling {
         }
         Log.session.log("summon: \(self.windows.count) windows, forward=\(forward), top: \(self.windows.prefix(3).map { "\($0.appName)#\($0.cgWindowId)" }.joined(separator: ", "), privacy: .public)")
         active = true
-        HotkeyManager.shared.sessionActive = true // lets the event tap absorb Esc while we're up
+        HotkeyManager.shared.sessionActive = true
         panelShown = false
         let n = windows.count
         // index 0 == current window when it's tracked → forward's first press skips it (1) to the

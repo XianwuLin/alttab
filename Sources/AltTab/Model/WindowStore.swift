@@ -70,19 +70,30 @@ final class WindowStore: NSObject {
         app.processIdentifier > 0 && app.processIdentifier != myPid && app.activationPolicy != .prohibited
     }
 
+    private func trackApps(_ apps: [NSRunningApplication]) {
+        guard !apps.isEmpty else { return }
+        let visibleWindowOwners = Self.onscreenWindowOwners()
+        // Web content helpers also report .accessory, but can stall the AX queue for a second each.
+        for app in apps where isEligibleApp(app) &&
+            (app.activationPolicy == .regular || visibleWindowOwners.contains(app.processIdentifier)) {
+            appLaunched(app)
+        }
+    }
+
     // MARK: - Lifecycle
 
-    func start() {
+    func start(onReady: @escaping () -> Void) {
         AXUIElement.setGlobalMessagingTimeout(1)
         AXRunLoopThread.shared.startAndWait()
 
         appsKVO = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { [weak self] _, change in
             let launched = change.newValue ?? []
             let quit = change.oldValue ?? []
+            let newPids = Set(launched.map(\.processIdentifier))
             DispatchQueue.main.async {
                 guard let self else { return }
-                for app in launched where self.isEligibleApp(app) { self.appLaunched(app) }
-                for app in quit { self.appQuit(app) }
+                for app in quit where !newPids.contains(app.processIdentifier) { self.appQuit(app) }
+                self.trackApps(launched)
             }
         }
 
@@ -90,13 +101,20 @@ final class WindowStore: NSObject {
         activateObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            self?.noteActivated(pid: app.processIdentifier)
+            guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let pid = app.processIdentifier
+            if self.observers[pid] == nil { self.trackApps([app]) }
+            self.noteActivated(pid: pid)
         }
 
-        for app in NSWorkspace.shared.runningApplications where isEligibleApp(app) { appLaunched(app) }
-        // Cold-start MRU: enumeration is async, so seed on-screen z-order until windows arrive.
-        seedZOrder(retriesLeft: 10)
+        trackApps(NSWorkspace.shared.runningApplications)
+        // Initial reconcile results reach the main queue before we take over Cmd+Tab.
+        AXQueue.shared.async {
+            DispatchQueue.main.async {
+                self.seedZOrder(retriesLeft: 10)
+                onReady()
+            }
+        }
     }
 
     func stop() {
@@ -477,6 +495,16 @@ final class WindowStore: NSObject {
         return Set(infos.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
     }
 
+    private static func onscreenWindowOwners() -> Set<pid_t> {
+        let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                              kCGNullWindowID) as? [[String: Any]] ?? []
+        let normalLevel = Int(CGWindowLevelForKey(.normalWindow))
+        return Set(infos.compactMap { info in
+            guard info[kCGWindowLayer as String] as? Int == normalLevel else { return nil }
+            return info[kCGWindowOwnerPID as String] as? pid_t
+        })
+    }
+
     /// The set of Space ids that host ANY of `wids` (mask 0x7 = all Spaces). The result is a UNION over
     /// the input, not a per-window map — so pass a SINGLE wid to learn one window's Spaces, or the whole
     /// on-screen set to learn "which Spaces are current". [] = no Space (a WindowServer ghost) or the
@@ -497,9 +525,7 @@ final class WindowStore: NSObject {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastReconcile > 0.25 else { return }
         lastReconcile = now
-        for app in NSWorkspace.shared.runningApplications where isEligibleApp(app) && observers[app.processIdentifier] == nil {
-            appLaunched(app)
-        }
+        trackApps(NSWorkspace.shared.runningApplications)
         // ONE existence snapshot for the whole sweep — one WindowServer IPC instead of one per app.
         let snapshot = ExistenceSnapshot()
         AXQueue.shared.async {

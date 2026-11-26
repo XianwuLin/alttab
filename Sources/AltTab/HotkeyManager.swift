@@ -6,9 +6,8 @@
 //    (a) Carbon RegisterEventHotKey for Cmd+Tab — the initial trigger AND every forward cycle while Cmd
 //        stays held (re-fires on each Tab press; needs no Accessibility permission itself).
 //    (b) A CGEventTap (background run-loop thread) watching .flagsChanged (Cmd RELEASE = commit; while a
-//        session is up, a Shift DOWN-edge = step backward one) and .keyDown (Esc = cancel, absorbed while
-//        a session is active). Handling Esc in the tap — rather than an NSEvent local monitor — works
-//        reliably even though our panel is non-activating.
+//        session is up, a Shift DOWN-edge = step backward one) and .keyDown (Esc cancels; left/right
+//        move the selection). The tap handles these keys even though our panel is non-activating.
 //
 
 import Cocoa
@@ -59,7 +58,7 @@ final class HotkeyManager {
     weak var session: SwitcherSessionControlling?
 
     /// Nonisolated mirror of session.isActive, so the event-tap callback can decide synchronously
-    /// (on its background thread) whether to absorb Esc. Lock-guarded because it is WRITTEN on the main
+    /// (on its background thread) whether to absorb switcher keys. Lock-guarded because it is WRITTEN on the main
     /// thread (SwitcherController.begin/end) and READ on the CGEventTap's background thread: a plain Bool
     /// would be a data race (no happens-before edge, and the compiler could hoist/cache the read).
     private let _sessionActive = OSAllocatedUnfairLock<Bool>(initialState: false)
@@ -107,7 +106,7 @@ final class HotkeyManager {
         hotKeyRefs.append(ref)
     }
 
-    // MARK: - (b) CGEventTap: Cmd RELEASE = commit (flagsChanged), Esc = cancel (keyDown).
+    // MARK: - (b) CGEventTap: modifiers and session keys.
     private func installEventTap() {
         let mask: CGEventMask = (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
         let callback: CGEventTapCallBack = { _, type, event, _ in
@@ -117,7 +116,7 @@ final class HotkeyManager {
                 let flags = event.flags
                 if !flags.contains(.maskCommand) {
                     // Cmd released → commit the highlighted tile.
-                    Task { @MainActor in
+                    DispatchQueue.main.async {
                         guard let s = HotkeyManager.shared.session, s.isActive else { return }
                         s.commit()
                     }
@@ -128,17 +127,32 @@ final class HotkeyManager {
                     // tap step back exactly one. Cmd+Shift replaces the old Cmd+Shift+Tab.
                     let kc = event.getIntegerValueField(.keyboardEventKeycode)
                     if kc == Int64(kVK_Shift) || kc == Int64(kVK_RightShift) {
-                        Task { @MainActor in
+                        DispatchQueue.main.async {
                             guard let s = HotkeyManager.shared.session, s.isActive else { return }
                             s.cycleBackward()
                         }
                     }
                 }
             case .keyDown:
-                if HotkeyManager.shared.sessionActive,
-                   event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape) {
-                    Task { @MainActor in HotkeyManager.shared.session?.cancel() }
-                    return nil // absorb Esc so the foreground app doesn't also receive it
+                guard HotkeyManager.shared.sessionActive else { break }
+                let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+                switch keyCode {
+                case Int64(kVK_Escape):
+                    DispatchQueue.main.async { HotkeyManager.shared.session?.cancel() }
+                    return nil
+                case Int64(kVK_LeftArrow), Int64(kVK_RightArrow):
+                    guard event.flags.contains(.maskCommand) else { break }
+                    DispatchQueue.main.async {
+                        guard let s = HotkeyManager.shared.session, s.isActive else { return }
+                        if keyCode == Int64(kVK_LeftArrow) {
+                            s.cycleBackward()
+                        } else {
+                            s.summonOrCycleForward()
+                        }
+                    }
+                    return nil
+                default:
+                    break
                 }
             case .tapDisabledByTimeout, .tapDisabledByUserInput:
                 // The OS silently kills the tap (callback too slow / secure input). Without it Cmd-release
@@ -150,7 +164,7 @@ final class HotkeyManager {
             }
             return Unmanaged.passUnretained(event)
         }
-        // .defaultTap (not listenOnly) so we can absorb Esc. Requires Accessibility (already granted).
+        // .defaultTap lets us absorb switcher keys before they reach the foreground app.
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap,
                                           place: .headInsertEventTap,
                                           options: .defaultTap,

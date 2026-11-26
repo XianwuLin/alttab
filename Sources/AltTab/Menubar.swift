@@ -15,9 +15,12 @@ final class Menubar {
 
     func install() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = item.button {
-            button.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: "AltTab")
-            button.image?.isTemplate = true
+        if let button = item.button,
+           let icon = NSApp.applicationIconImage.copy() as? NSImage {
+            icon.size = NSSize(width: 18, height: 18)
+            icon.isTemplate = false
+            icon.accessibilityDescription = "AltTab"
+            button.image = icon
         }
 
         let menu = NSMenu()

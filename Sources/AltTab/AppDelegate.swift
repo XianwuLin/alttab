@@ -16,8 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // ensureAccessibility's callback is nonisolated; hop to the main actor to start the stack.
         Permissions.ensureAccessibility {
             Task { @MainActor in
-                WindowStore.shared.start()
-                HotkeyManager.shared.start(session: SwitcherController.shared)
+                WindowStore.shared.start {
+                    HotkeyManager.shared.start(session: SwitcherController.shared)
+                }
             }
         }
     }
